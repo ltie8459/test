@@ -1,0 +1,75 @@
+name: Auto-label PR by team
+
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label-pr:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Label PR based on title
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            const config = JSON.parse(
+              fs.readFileSync('.github/config/teams.json', 'utf8')
+            );
+
+            const teams = config.teams.map(t => t.toUpperCase());
+
+            const prTitle = context.payload.pull_request.title;
+            const prNumber = context.payload.pull_request.number;
+            const { owner, repo } = context.repo;
+
+            // Match TEAM<sep>1234 (dash, space, underscore, etc.)
+            const match = prTitle.match(/^([a-z0-9]+)\D+(\d+)/i);
+
+            if (!match) {
+              console.log('No team + ticket number found in PR title');
+              return;
+            }
+
+            const teamFromTitle = match[1].toUpperCase();
+
+            if (!teams.includes(teamFromTitle)) {
+              console.log(`Team "${teamFromTitle}" not configured`);
+              return;
+            }
+
+            // Fetch existing labels
+            const labelsResponse = await github.rest.issues.listLabelsForRepo({
+              owner,
+              repo,
+              per_page: 100
+            });
+
+            const matchingLabel = labelsResponse.data.find(
+              label => label.name.toUpperCase() === teamFromTitle
+            );
+
+            if (!matchingLabel) {
+              console.log(
+                `No existing label found for team "${teamFromTitle}"`
+              );
+              return;
+            }
+
+            console.log(`Applying label: ${matchingLabel.name}`);
+
+            await github.rest.issues.addLabels({
+              owner,
+              repo,
+              issue_number: prNumber,
+              labels: [matchingLabel.name],
+            });
